@@ -17,7 +17,7 @@ router = APIRouter(prefix="/ai", tags=["AI"])
     status_code=status.HTTP_200_OK,
     summary="Extraer gasto adicional estructurado desde texto OCR",
     description=(
-        "Recibe texto plano extraído de una factura o comprobante y consulta al modelo de IA (Ollama) "
+        "Recibe texto plano extraído de una factura o comprobante y consulta al modelo de IA"
         "para inferir y validar un gasto adicional conforme al contrato CreateManualExpenseInput de CyclePay."
     ),
     responses={
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/ai", tags=["AI"])
             "description": "El texto OCR no contiene datos suficientes o válidos para registrar un gasto",
         },
         503: {
-            "description": "El servidor de IA (Ollama) no está disponible o excedió el tiempo límite",
+            "description": "El servidor de IA no está disponible o excedió el tiempo límite",
         },
     },
 )
