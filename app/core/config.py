@@ -1,4 +1,4 @@
-from typing import List, Set
+from typing import List, Optional, Set
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,10 +23,11 @@ class Settings(BaseSettings):
         "http://localhost:3000",
     ]
 
-    # Ollama AI Settings
-    OLLAMA_BASE_URL: str = "http://192.168.0.148:11434"
-    OLLAMA_MODEL: str = "qwen2.5-coder:3b"
-    OLLAMA_TIMEOUT_SECONDS: float = 60.0
+    #AI Settings
+    AI_BASE_URL: str = "http://192.168.0.148:11434/v1"
+    AI_MODEL: str = "qwen2.5-coder:3b"
+    AI_TIMEOUT_SECONDS: float = 60.0
+    AI_APIKEY: Optional[str] = None
 
     # OCR Settings & Resource Optimization (Optimizado para Raspberry Pi 5 / Dokploy)
     OCR_ENGINE: str = "auto"  # 'auto', 'tesseract' o 'easyocr'

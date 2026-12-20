@@ -13,7 +13,7 @@ El backend de CyclePay requiere procesar imágenes de facturas y recibos subidos
 - Entregar respuestas estructuradas que distingan claramente entre documentos con texto reconocido y documentos en blanco/sin texto legible.
 
 **Non-Goals:**
-- Inferencia con modelos de lenguaje (Ollama) en esta fase (se abordará en el siguiente cambio OpenSpec).
+- Inferencia con modelos de lenguaje en esta fase (se abordará en el siguiente cambio OpenSpec).
 - Persistencia de base de datos o almacenamiento en la nube de imágenes (las imágenes se procesan en memoria o buffer efímero).
 
 ## Decisions

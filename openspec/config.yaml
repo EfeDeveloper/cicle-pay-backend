@@ -32,7 +32,7 @@ context: |
     Educación, Entretenimiento, Seguros, Suscripciones, Otros.
 
   AI & OCR Services:
-  - Local AI Server: Ollama at http://192.168.0.148:11434 (e.g. qwen2.5-coder:3b).
+  - Local AI Server: oMLX with the OpenAI-compatible API at http://192.168.0.148:11434/v1 (e.g. qwen2.5-coder:3b).
   - Validation: Pydantic v2 guarantees schema validity before returning responses.
 
 rules:

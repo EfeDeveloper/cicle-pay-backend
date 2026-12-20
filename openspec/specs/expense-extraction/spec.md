@@ -7,7 +7,14 @@ Provides AI-powered extraction of structured additional expense data from OCR te
 ## Requirements
 
 ### Requirement: AI Expense Extraction from OCR Text
-The system SHALL provide an endpoint `POST /api/v1/ai/extract-expense` that accepts OCR-extracted text and optional context (such as preferred periodKey) and sends a structured prompt to the configured local AI model (Ollama) to infer financial transaction details.
+The system SHALL provide an endpoint `POST /api/v1/ai/extract-expense` that accepts OCR-extracted text and optional context (such as preferred periodKey) and sends a structured prompt to the configured local AI model to infer financial transaction details.
+
+### Requirement: OpenAI-Compatible Local AI Integration
+The system SHALL call the configured local AI server through its OpenAI-compatible chat completions API and parse the assistant message content from the response.
+
+#### Scenario: Extraction request sent to local AI
+- **WHEN** an expense extraction request is processed
+- **THEN** the system sends system and user messages to `{AI_BASE_URL}/chat/completions` and reads the generated content from `choices[0].message.content`
 
 #### Scenario: Successful extraction from complete receipt text
 - **WHEN** a valid OCR text containing vendor "Supermercado Éxito", date "2026-10-15", and total amount "145000" is submitted
@@ -31,8 +38,8 @@ The system SHALL validate all AI-extracted payloads using Pydantic v2 before ret
 ### Requirement: Error Handling and Fallbacks for AI Ingestion
 The system SHALL handle AI connection failures, timeouts, and unparseable model responses gracefully without crashing the backend service.
 
-#### Scenario: Ollama service unavailable
-- **WHEN** the local Ollama server is unreachable or fails to respond within the configured timeout
+#### Scenario: AI service unavailable
+- **WHEN** the local AI server is unreachable or fails to respond within the configured timeout
 - **THEN** the system returns HTTP 503 Service Unavailable with a descriptive error message indicating AI service unavailability
 
 #### Scenario: OCR text contains no financial data

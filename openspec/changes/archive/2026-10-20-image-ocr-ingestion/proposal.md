@@ -16,7 +16,7 @@ CyclePay requiere permitir a los usuarios digitalizar comprobantes, recibos y fa
 
 ## Non-goals
 
-- **Integración con modelos de IA / Ollama**: Se omite deliberadamente en esta propuesta; será objeto de un cambio OpenSpec posterior enfocado en la estructuración semántica hacia los contratos de CyclePay.
+- **Integración con modelos de IA**: Se omite deliberadamente en esta propuesta; será objeto de un cambio OpenSpec posterior enfocado en la estructuración semántica hacia los contratos de CyclePay.
 - **Escritura directa a base de datos (Firestore)**: El backend actúa como procesador de datos; la persistencia final la gestiona el frontend de CyclePay.
 - **Dependencias de software a nivel de SO**: No se utilizan instaladores de sistema tipo Homebrew; toda la funcionalidad se resuelve mediante librerías de Python compatibles con contenedores Dokploy / Linux.
 
