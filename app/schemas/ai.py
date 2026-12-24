@@ -166,8 +166,9 @@ class AdditionalExpensePayload(BaseModel):
 
     @field_validator("description", mode="before")
     @classmethod
-    def clean_description(cls, v: Optional[str]) -> Optional[str]:
-        if not v:
+    def clean_description(cls, v: Any) -> Optional[str]:
+        # Es opcional: si el modelo devuelve otro tipo se descarta en vez de fallar.
+        if not isinstance(v, str):
             return None
         trimmed = v.strip()
         return trimmed[:140] if trimmed else None

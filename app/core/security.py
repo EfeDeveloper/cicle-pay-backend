@@ -28,6 +28,10 @@ class InvalidTokenError(Exception):
     """El ID token falta, ha caducado o no pertenece a este proyecto."""
 
 
+class EmailNotVerifiedError(Exception):
+    """El token es válido, pero la cuenta no ha verificado su correo."""
+
+
 class AuthUnavailableError(Exception):
     """No es posible verificar tokens (configuración o claves de Google)."""
 
@@ -108,6 +112,9 @@ class FirebaseTokenVerifier:
         uid = claims["sub"]
         if not isinstance(uid, str) or not uid:
             raise InvalidTokenError
+        # Sin esto, crear cuentas con correos inventados evitaría el límite por usuario.
+        if claims.get("email_verified") is not True:
+            raise EmailNotVerifiedError
         return uid
 
 
@@ -130,6 +137,14 @@ async def get_current_uid(
                 "message": "Inicia sesión nuevamente para continuar.",
             },
             headers={"WWW-Authenticate": "Bearer"},
+        ) from err
+    except EmailNotVerifiedError as err:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "email_not_verified",
+                "message": "Verifica tu correo para usar el lector de recibos.",
+            },
         ) from err
     except AuthUnavailableError as err:
         raise HTTPException(

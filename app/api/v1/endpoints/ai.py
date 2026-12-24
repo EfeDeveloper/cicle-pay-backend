@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from app.api.v1.uploads import RECEIPT_UPLOAD_OPENAPI, read_receipt_upload
-from app.core.rate_limit import enforce_ai_rate_limit
+from app.core.rate_limit import enforce_ai_rate_limit, single_scan_per_user
 from app.schemas.ai import AiExpenseExtractResponse
 from app.services.ai_service import (
     AiBusyError,
@@ -69,6 +69,7 @@ async def _extract_unless_disconnected(
     responses={
         400: {"description": "invalid_image, invalid_request"},
         401: {"description": "unauthenticated"},
+        403: {"description": "email_not_verified"},
         413: {"description": "image_too_large"},
         422: {"description": "unextractable_expense"},
         429: {"description": "rate_limited"},
@@ -77,11 +78,16 @@ async def _extract_unless_disconnected(
         },
     },
     openapi_extra=RECEIPT_UPLOAD_OPENAPI,
-    dependencies=[Depends(enforce_ai_rate_limit)],
 )
 async def extract_additional_expense_from_image(
     request: Request,
+    uid: str = Depends(enforce_ai_rate_limit),
 ) -> AiExpenseExtractResponse:
+    with single_scan_per_user(uid):
+        return await _extract(request)
+
+
+async def _extract(request: Request) -> AiExpenseExtractResponse:
     image_bytes, period_key = await read_receipt_upload(request)
 
     try:
