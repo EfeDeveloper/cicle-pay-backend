@@ -1,5 +1,2 @@
-[phases.setup]
-aptPkgs = ["...", "tesseract-ocr", "tesseract-ocr-spa"]
-
 [start]
 cmd = "fastapi run app/main.py --port 8000"

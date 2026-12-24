@@ -1,4 +1,4 @@
-from typing import List, Optional, Set
+from typing import List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,17 +25,22 @@ class Settings(BaseSettings):
 
     #AI Settings
     AI_BASE_URL: str = "http://192.168.0.148:11434/v1"
-    AI_MODEL: str = "qwen2.5-coder:3b"
+    AI_MODEL: str = "Qwen2.5-VL-3B-Instruct-4bit"
     AI_TIMEOUT_SECONDS: float = 60.0
     AI_APIKEY: Optional[str] = None
+    AI_CONNECT_TIMEOUT_SECONDS: float = 3.0
+    AI_MAX_TOKENS: int = 512
+    # Con entradas mayores, Qwen2.5-VL-3B-4bit devolvió respuestas vacías en las pruebas.
+    AI_IMAGE_MAX_PIXELS: int = 1_000_000
+    AI_QUEUE_WAIT_SECONDS: float = 5.0
+    AI_RATE_LIMIT_PER_MINUTE: int = 5
 
-    # OCR Settings & Resource Optimization (Optimizado para Raspberry Pi 5 / Dokploy)
-    OCR_ENGINE: str = "auto"  # 'auto', 'tesseract' o 'easyocr'
-    OCR_NUM_THREADS: int = 4
-    EASYOCR_CANVAS_SIZE: int = 1280
-    IMAGE_MAX_DIMENSION: int = 1600
+    # Firebase Auth: proyecto cuyos ID tokens se aceptan
+    FIREBASE_PROJECT_ID: Optional[str] = None
+
+    # Imágenes de comprobantes
     MAX_IMAGE_SIZE_MB: int = 10
-    ALLOWED_IMAGE_EXTENSIONS: Set[str] = {".png", ".jpg", ".jpeg", ".webp"}
+    IMAGE_MAX_PIXELS: int = 25_000_000
 
 
 settings = Settings()

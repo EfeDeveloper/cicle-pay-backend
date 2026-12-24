@@ -1,7 +1,7 @@
 import re
 import unicodedata
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -18,6 +18,9 @@ CYCLEPAY_CATEGORIES = (
     "Suscripciones",
     "Otros",
 )
+
+PERIOD_KEY_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+MAX_NAME_LENGTH = 120
 
 ExpenseCategory = Literal[
     "Vivienda",
@@ -87,21 +90,6 @@ def normalize_category_name(raw_cat: str) -> str:
     return "Otros"
 
 
-class OcrExpenseExtractRequest(BaseModel):
-    """
-    Petición para extraer información estructurada de gasto desde texto OCR.
-    """
-    raw_text: str = Field(
-        ...,
-        min_length=1,
-        description="Texto plano consolidado extraído por el motor OCR",
-    )
-    period_key: Optional[str] = Field(
-        default=None,
-        description="Período sugerido en formato YYYY-MM. Si es nulo, se infiere del documento o mes corriente.",
-    )
-
-
 class AdditionalExpensePayload(BaseModel):
     """
     Contrato estricto de gasto adicional compatible con CreateManualExpenseInput / MonthlyExpense de CyclePay.
@@ -109,11 +97,13 @@ class AdditionalExpensePayload(BaseModel):
     name: str = Field(
         ...,
         min_length=1,
+        max_length=MAX_NAME_LENGTH,
         description="Nombre del comercio, emisor o concepto del gasto",
     )
     amount: float = Field(
         ...,
         gt=0,
+        allow_inf_nan=False,
         description="Monto total del gasto (debe ser mayor a 0)",
     )
     category: ExpenseCategory = Field(
@@ -148,10 +138,12 @@ class AdditionalExpensePayload(BaseModel):
         description="Siempre null para gastos adicionales no recurrentes",
     )
 
-    @field_validator("name")
+    @field_validator("name", mode="before")
     @classmethod
-    def clean_name(cls, v: str) -> str:
-        trimmed = v.strip()
+    def clean_name(cls, v: Any) -> Any:
+        if not isinstance(v, str):
+            return v
+        trimmed = v.strip()[:MAX_NAME_LENGTH].rstrip()
         if not trimmed:
             raise ValueError("El nombre del gasto no puede estar vacío.")
         return trimmed
@@ -166,8 +158,7 @@ class AdditionalExpensePayload(BaseModel):
     @field_validator("periodKey")
     @classmethod
     def validate_period_key(cls, v: str) -> str:
-        pattern = r"^\d{4}-(0[1-9]|1[0-2])$"
-        if not re.match(pattern, v):
+        if not re.match(PERIOD_KEY_PATTERN, v):
             # Si viene mal formateado, fallback al mes actual
             now = datetime.now()
             return f"{now.year:04d}-{now.month:02d}"

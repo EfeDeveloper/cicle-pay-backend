@@ -1,5 +1,6 @@
 # Dependencias base de producción
 -r requirements.txt
 
-# OCR para desarrollo local sin binario Tesseract en host
-easyocr>=1.7.2
+# Testing
+pytest>=8.3.0
+pytest-asyncio>=0.24.0

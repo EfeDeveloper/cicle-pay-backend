@@ -1,6 +1,8 @@
 import io
-from typing import Tuple
-from PIL import Image, ImageOps, ImageEnhance, UnidentifiedImageError
+import math
+from PIL import Image, ImageOps
+
+from app.core.config import settings
 
 
 class ImagePreprocessingError(Exception):
@@ -8,54 +10,65 @@ class ImagePreprocessingError(Exception):
     pass
 
 
-from app.core.config import settings
+class ImageTooLargeError(ImagePreprocessingError):
+    """Excepción lanzada cuando la imagen supera el límite de píxeles."""
+    pass
 
 
-def preprocess_image(
-    image_bytes: bytes,
-    max_dimension: int = None,
-    enhance_contrast: bool = True,
-) -> Tuple[Image.Image, Tuple[int, int]]:
+ALLOWED_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")
+VISION_JPEG_QUALITY = 90
+
+
+def open_validated_image(image_bytes: bytes) -> Image.Image:
     """
-    Carga y preprocesa los bytes de una imagen para optimizar la detección OCR.
-    
-    1. Valida que los bytes correspondan a una imagen válida.
-    2. Corrige la orientación según los metadatos EXIF.
-    3. Redimensiona proporcionalmente si excede max_dimension.
-    4. Convierte a escala de grises y opcionalmente aumenta el contraste.
-    
-    Retorna:
-        Tuple[Image.Image, Tuple[int, int]]: Imagen procesada y tamaño (ancho, alto).
+    Abre la imagen comprobando su formato real y sus dimensiones.
+
+    No decodifica los píxeles: un archivo pequeño puede ocupar cientos de MB
+    una vez descomprimido, así que el límite se aplica antes de `load()`.
     """
-    max_dimension = max_dimension or settings.IMAGE_MAX_DIMENSION
     if not image_bytes:
         raise ImagePreprocessingError("El archivo de imagen está vacío.")
 
     try:
-        image = Image.open(io.BytesIO(image_bytes))
-        image.load()
-    except (UnidentifiedImageError, Exception) as exc:
+        image = Image.open(io.BytesIO(image_bytes), formats=ALLOWED_IMAGE_FORMATS)
+    except Image.DecompressionBombError as exc:
+        raise ImageTooLargeError("La imagen tiene demasiados píxeles.") from exc
+    except Exception as exc:
         raise ImagePreprocessingError(f"Formato de imagen inválido o corrupto: {str(exc)}") from exc
 
-    # Corregir orientación por EXIF (típico en fotos de móviles)
+    if image.width * image.height > settings.IMAGE_MAX_PIXELS:
+        raise ImageTooLargeError("La imagen tiene demasiados píxeles.")
+    return image
+
+
+def prepare_image_for_vision(image_bytes: bytes) -> bytes:
+    """
+    Devuelve un JPEG en color, orientado y reducido, listo para el modelo de visión.
+
+    Es una operación bloqueante: debe ejecutarse fuera del event loop. El JPEG
+    resultante no conserva los metadatos EXIF (por ejemplo, la ubicación GPS).
+    """
+    image = open_validated_image(image_bytes)
+    # Se limita el área y no el lado mayor para no perder detalle en tickets largos.
+    scale = min(1.0, math.sqrt(settings.AI_IMAGE_MAX_PIXELS / (image.width * image.height)))
+    max_side = max(1, int(max(image.size) * scale))
+
     try:
+        # En JPEG permite decodificar directamente a menor escala y ahorrar memoria.
+        image.draft("RGB", (max_side, max_side))
+        image.load()
         image = ImageOps.exif_transpose(image)
-    except Exception:
-        pass
+        image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
 
-    # Redimensionar si excede dimensiones máximas manteniendo relación de aspecto
-    width, height = image.size
-    if width > max_dimension or height > max_dimension:
-        ratio = min(max_dimension / width, max_dimension / height)
-        new_size = (int(width * ratio), int(height * ratio))
-        image = image.resize(new_size, Image.Resampling.LANCZOS)
+        if image.has_transparency_data:
+            rgba = image.convert("RGBA")
+            image = Image.new("RGB", rgba.size, "white")
+            image.paste(rgba, mask=rgba.getchannel("A"))
+        else:
+            image = image.convert("RGB")
 
-    # Convertir a escala de grises para mejorar detección OCR
-    processed = image.convert("L")
-
-    # Aumento de contraste moderado para resaltar texto impreso
-    if enhance_contrast:
-        enhancer = ImageEnhance.Contrast(processed)
-        processed = enhancer.enhance(1.4)
-
-    return processed, processed.size
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=VISION_JPEG_QUALITY)
+    except Exception as exc:
+        raise ImagePreprocessingError("Formato de imagen inválido o corrupto.") from exc
+    return buffer.getvalue()
