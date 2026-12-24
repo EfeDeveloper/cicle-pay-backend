@@ -7,7 +7,7 @@ githubCopilot:
 context: |
   Product: CyclePay Backend — Scalable backend service for the CyclePay ecosystem.
   Scope & Evolution: A modular, extensible backend designed to grow with new capabilities
-  over time. Initial capability is OCR processing and AI-powered contract extraction for
+  over time. Initial capability is AI vision extraction of receipt images for
   CyclePay expenses, but the architecture must remain decoupled and extensible for future
   modules (webhooks, sync, notifications, data export, etc.).
 
@@ -31,8 +31,8 @@ context: |
     Vivienda, Servicios, Alimentación, Transporte, Salud,
     Educación, Entretenimiento, Seguros, Suscripciones, Otros.
 
-  AI & OCR Services:
-  - Local AI Server: oMLX with the OpenAI-compatible API at http://192.168.0.148:11434/v1 (e.g. qwen2.5-coder:3b).
+  AI Services:
+  - Local AI Server: oMLX with the OpenAI-compatible API at http://192.168.0.148:11434/v1 (vision model: Qwen2.5-VL-3B-Instruct-4bit).
   - Validation: Pydantic v2 guarantees schema validity before returning responses.
 
 rules:
