@@ -1,7 +1,8 @@
 import math
 import time
 from collections import deque
-from typing import Deque, Dict
+from contextlib import contextmanager
+from typing import Deque, Dict, Iterator, Set
 
 from fastapi import Depends, HTTPException, status
 
@@ -41,6 +42,27 @@ class SlidingWindowRateLimiter:
 
 
 ai_rate_limiter = SlidingWindowRateLimiter()
+
+
+_active_scans: Set[str] = set()
+
+
+@contextmanager
+def single_scan_per_user(uid: str) -> Iterator[None]:
+    """Impide que un usuario ocupe la cola del modelo con varias imágenes a la vez."""
+    if uid in _active_scans:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "ai_busy",
+                "message": "Ya se está procesando otro de tus comprobantes.",
+            },
+        )
+    _active_scans.add(uid)
+    try:
+        yield
+    finally:
+        _active_scans.discard(uid)
 
 
 async def enforce_ai_rate_limit(uid: str = Depends(get_current_uid)) -> str:

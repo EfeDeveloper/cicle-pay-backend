@@ -66,6 +66,12 @@ class AiExpenseService:
         # El modelo local atiende una imagen a la vez.
         self._image_slot = asyncio.Semaphore(1)
 
+    def _release_abandoned_slot(self, decoding: "asyncio.Task[bytes]") -> None:
+        """Libera el turno de una solicitud cancelada cuando termina su decodificación."""
+        if not decoding.cancelled():
+            decoding.exception()  # Se consulta para que asyncio no lo registre como perdido.
+        self._image_slot.release()
+
     @staticmethod
     def _sanitize_json_response(raw_text: str) -> Dict[str, Any]:
         """
@@ -111,8 +117,21 @@ class AiExpenseService:
         except TimeoutError as err:
             raise AiBusyError("El modelo de IA está procesando otra imagen.") from err
 
+        # Un hilo no se puede interrumpir: si se cancela la solicitud mientras decodifica,
+        # el turno se libera cuando termina el hilo, para no acumular imágenes en memoria.
+        decoding = asyncio.create_task(
+            asyncio.to_thread(prepare_image_for_vision, image_bytes)
+        )
         try:
-            jpeg_bytes = await asyncio.to_thread(prepare_image_for_vision, image_bytes)
+            jpeg_bytes = await asyncio.shield(decoding)
+        except asyncio.CancelledError:
+            decoding.add_done_callback(self._release_abandoned_slot)
+            raise
+        except BaseException:
+            self._image_slot.release()
+            raise
+
+        try:
             now = datetime.now()
             default_period = period_key or f"{now.year:04d}-{now.month:02d}"
             encoded = base64.b64encode(jpeg_bytes).decode("ascii")

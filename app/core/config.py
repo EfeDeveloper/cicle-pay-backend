@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     HOST: str = "0.0.0.0"
     PORT: int = 8000
+    # /docs, /redoc y /openapi.json: activar solo en desarrollo
+    ENABLE_DOCS: bool = False
 
     # CORS
     CORS_ORIGINS: List[str] = [
