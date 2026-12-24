@@ -2,6 +2,7 @@ import asyncio
 import base64
 import io
 import json
+import threading
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -14,7 +15,7 @@ from PIL import Image
 
 from app.core import security
 from app.core.config import settings
-from app.core.rate_limit import ai_rate_limiter
+from app.core.rate_limit import ai_rate_limiter, single_scan_per_user
 from app.core.security import FirebaseTokenVerifier, token_verifier
 from app.main import app
 from app.prompts.receipt_image_extraction import RECEIPT_IMAGE_SYSTEM_PROMPT
@@ -65,6 +66,7 @@ def make_token(key=PRIVATE_KEY, kid=KID, **overrides) -> str:
         "iss": f"https://securetoken.google.com/{PROJECT_ID}",
         "aud": PROJECT_ID,
         "sub": "user-1",
+        "email_verified": True,
         "iat": now - 10,
         "exp": now + 3600,
         **overrides,
@@ -211,6 +213,14 @@ def test_retired_endpoints_are_gone(path):
     assert client.post(path).status_code == 404
 
 
+@pytest.mark.parametrize("description", [123, ["x"], {"a": 1}, True, None, "  "])
+def test_unusable_description_is_dropped(ai_post, description):
+    ai_post.return_value = ai_response({**MODEL_OUTPUT, "description": description})
+    response = post_image()
+    assert response.status_code == 200
+    assert response.json()["expense"]["description"] is None
+
+
 def test_long_name_is_truncated(ai_post):
     ai_post.return_value = ai_response({**MODEL_OUTPUT, "name": "n" * 5000})
     assert len(post_image().json()["expense"]["name"]) == 120
@@ -251,6 +261,18 @@ def test_missing_token_is_rejected_before_reading_body(ai_post):
 def test_invalid_tokens_are_rejected(ai_post, token):
     assert_error(post_image(token=token), 401, "unauthenticated")
     ai_post.assert_not_awaited()
+
+
+@pytest.mark.parametrize("verified", [False, None, "true"])
+def test_unverified_email_is_rejected(ai_post, verified):
+    response = post_image(token=make_token(email_verified=verified))
+    assert_error(response, 403, "email_not_verified")
+    ai_post.assert_not_awaited()
+
+
+def test_unverified_email_does_not_hide_invalid_signature(ai_post):
+    token = make_token(key=OTHER_KEY, email_verified=False)
+    assert_error(post_image(token=token), 401, "unauthenticated")
 
 
 def test_fails_closed_without_project_id(ai_post, monkeypatch):
@@ -486,6 +508,18 @@ def test_only_one_image_at_a_time(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_one_scan_at_a_time_per_user(ai_post):
+    with single_scan_per_user("user-1"):
+        assert_error(post_image(), 503, "ai_busy")
+        assert post_image(token=make_token(sub="user-2")).status_code == 200
+    assert post_image().status_code == 200
+
+
+def test_failed_scan_does_not_block_the_user(ai_post):
+    assert_error(post_image(b"x"), 400, "invalid_image")
+    assert post_image().status_code == 200
+
+
 def test_busy_model_is_503(ai_post):
     with patch.object(
         ai_expense_service, "extract_expense_from_image", side_effect=AiBusyError("x")
@@ -541,8 +575,51 @@ def test_client_disconnect_cancels_inference_and_frees_slot(monkeypatch):
     assert not service._image_slot.locked()
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_cancelling_while_decoding_keeps_slot_until_thread_ends(monkeypatch, fails):
+    monkeypatch.setattr(settings, "AI_QUEUE_WAIT_SECONDS", 0.05)
+    decoding, finish = threading.Event(), threading.Event()
+
+    def slow_decode(_):
+        decoding.set()
+        finish.wait(5)
+        if fails:
+            raise image_preprocessor.ImagePreprocessingError("x")
+        return b"jpeg"
+
+    monkeypatch.setattr("app.services.ai_service.prepare_image_for_vision", slow_decode)
+
+    async def scenario():
+        service = AiExpenseService()
+        request = asyncio.create_task(service.extract_expense_from_image(b"x"))
+        await asyncio.to_thread(decoding.wait, 5)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        assert service._image_slot.locked()
+        with pytest.raises(AiBusyError):
+            await service.extract_expense_from_image(b"x")
+
+        finish.set()
+        async with asyncio.timeout(5):
+            while service._image_slot.locked():
+                await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
+
+
+def test_failed_decoding_frees_slot():
+    async def scenario():
+        service = AiExpenseService()
+        with pytest.raises(image_preprocessor.ImagePreprocessingError):
+            await service.extract_expense_from_image(b"no es una imagen")
+        assert not service._image_slot.locked()
+
+    asyncio.run(scenario())
+
+
 def test_openapi_documents_upload():
-    operation = client.get("/openapi.json").json()["paths"][URL]["post"]
+    operation = app.openapi()["paths"][URL]["post"]
     schema = operation["requestBody"]["content"]["multipart/form-data"]["schema"]
     assert set(schema["properties"]) == {"file", "period_key"}
     assert operation["security"]

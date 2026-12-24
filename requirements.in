@@ -1,0 +1,20 @@
+# Dependencias directas de producción. Tras editar, regenerar los lockfiles:
+#   uv pip compile --universal --python-version 3.11 --generate-hashes --no-header requirements.in -o requirements.txt
+#   uv pip compile --universal --python-version 3.11 --generate-hashes --no-header requirements-dev.in -c requirements.txt -o requirements-dev.txt
+
+# FastAPI & ASGI server
+fastapi[standard]
+
+# Settings & Validation
+pydantic>=2.10.0
+pydantic-settings>=2.6.0
+python-multipart>=0.0.18
+
+# Async HTTP Client for AI
+httpx>=0.28.0
+
+# Verificación de ID tokens de Firebase
+PyJWT[crypto]>=2.10.0
+
+# Image handling
+pillow>=11.0.0
