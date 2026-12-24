@@ -1,21 +1,24 @@
+import asyncio
+import base64
 import json
 import re
 import time
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 import httpx
 from pydantic import ValidationError
 
 from app.core.config import settings
-from app.prompts.expense_extraction import (
-    SYSTEM_PROMPT,
-    build_expense_extraction_user_prompt,
+from app.prompts.receipt_image_extraction import (
+    RECEIPT_IMAGE_SYSTEM_PROMPT,
+    RECEIPT_IMAGE_USER_PROMPT,
 )
 from app.schemas.ai import (
     AdditionalExpensePayload,
     AiExpenseExtractResponse,
-    OcrExpenseExtractRequest,
 )
+from app.services.image_preprocessor import prepare_image_for_vision
+from app.services.receipt_normalizer import normalize_receipt_fields
 
 
 class AiServiceError(Exception):
@@ -33,14 +36,19 @@ class AiTimeoutError(AiServiceError):
     pass
 
 
+class AiBusyError(AiServiceError):
+    """Excepción cuando otra imagen ocupa el modelo y se agota la espera."""
+    pass
+
+
 class AiUnprocessableExpenseError(AiServiceError):
-    """Excepción cuando el texto OCR no contiene datos suficientes para estructurar un gasto."""
+    """Excepción cuando el comprobante no contiene datos suficientes para estructurar un gasto."""
     pass
 
 
 class AiExpenseService:
     """
-    Servicio encargado de enviar texto OCR a la AI para extraer
+    Servicio encargado de enviar la imagen de un comprobante a la AI para extraer
     y validar un gasto adicional para CyclePay.
     """
 
@@ -55,6 +63,8 @@ class AiExpenseService:
         self.model = model or settings.AI_MODEL
         self.timeout_seconds = timeout_seconds or settings.AI_TIMEOUT_SECONDS
         self.api_key = (api_key or settings.AI_APIKEY)
+        # El modelo local atiende una imagen a la vez.
+        self._image_slot = asyncio.Semaphore(1)
 
     @staticmethod
     def _sanitize_json_response(raw_text: str) -> Dict[str, Any]:
@@ -77,58 +87,88 @@ class AiExpenseService:
                 text = match.group(0).strip()
 
         try:
-            parsed = json.loads(text)
+            # Los decimales se conservan como texto: "6.870" perdería el cero como float.
+            parsed = json.loads(text, parse_float=str)
             if isinstance(parsed, dict):
                 return parsed
             raise ValueError("El resultado JSON no es un objeto de primer nivel.")
-        except json.JSONDecodeError as err:
+        except ValueError as err:
             raise AiUnprocessableExpenseError(
                 f"La respuesta de la IA no pudo ser interpretada como JSON válido: {str(err)}"
             ) from err
 
-    async def extract_expense_from_ocr(
-        self, request: OcrExpenseExtractRequest
+    async def extract_expense_from_image(
+        self, image_bytes: bytes, period_key: Optional[str] = None
     ) -> AiExpenseExtractResponse:
         """
-        Envía el texto OCR al modelo local de la AI y valida la salida con Pydantic.
+        Envía la imagen del comprobante al modelo de visión y valida la salida.
+        Procesa una imagen a la vez y lanza AiBusyError si la espera se agota.
         """
         start_time = time.perf_counter()
+        try:
+            async with asyncio.timeout(settings.AI_QUEUE_WAIT_SECONDS):
+                await self._image_slot.acquire()
+        except TimeoutError as err:
+            raise AiBusyError("El modelo de IA está procesando otra imagen.") from err
 
-        # Determinar período por defecto
-        now = datetime.now()
-        default_period = request.period_key or f"{now.year:04d}-{now.month:02d}"
-        user_prompt = build_expense_extraction_user_prompt(
-            raw_text=request.raw_text,
-            default_period=default_period,
-            reference_date=now.strftime("%Y-%m-%d"),
-        )
+        try:
+            jpeg_bytes = await asyncio.to_thread(prepare_image_for_vision, image_bytes)
+            now = datetime.now()
+            default_period = period_key or f"{now.year:04d}-{now.month:02d}"
+            encoded = base64.b64encode(jpeg_bytes).decode("ascii")
+            data = await self._request_completion(
+                [
+                    {"role": "system", "content": RECEIPT_IMAGE_SYSTEM_PROMPT},
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
+                            },
+                            {
+                                "type": "text",
+                                "text": RECEIPT_IMAGE_USER_PROMPT,
+                            },
+                        ],
+                    },
+                ],
+            )
+        finally:
+            self._image_slot.release()
 
+        return self._build_response(data, default_period, start_time)
+
+    async def _request_completion(
+        self, messages: List[Dict[str, Any]]
+    ) -> Any:
+        """Llama a /chat/completions y traduce los fallos a errores del servicio."""
         ai_payload = {
             "model": self.model,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
+            "messages": messages,
             "response_format": {"type": "json_object"},
             "stream": False,
             "temperature": 0.1,
+            "max_tokens": settings.AI_MAX_TOKENS,
         }
-
-        endpoint_url = f"{self.base_url}/chat/completions"
         headers = {}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
 
+        # Conexión corta: si la Mac está apagada se detecta sin agotar el tiempo de respuesta.
+        timeout = httpx.Timeout(
+            self.timeout_seconds, connect=settings.AI_CONNECT_TIMEOUT_SECONDS
+        )
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.post(
-                    endpoint_url,
+                    f"{self.base_url}/chat/completions",
                     json=ai_payload,
                     headers=headers,
                 )
                 response.raise_for_status()
-                data = response.json()
-        except httpx.ConnectError as err:
+                return response.json()
+        except (httpx.ConnectError, httpx.ConnectTimeout) as err:
             raise AiConnectionError(
                 f"No se pudo conectar con el servidor de IA en {self.base_url}. "
                 "Verifique que el servicio esté activo y accesible."
@@ -137,6 +177,10 @@ class AiExpenseService:
             raise AiTimeoutError(
                 f"La solicitud al modelo de IA excedió el tiempo límite de {self.timeout_seconds} segundos."
             ) from err
+        except (httpx.NetworkError, httpx.RemoteProtocolError) as err:
+            raise AiConnectionError(
+                f"Se perdió la conexión con el servidor de IA en {self.base_url}."
+            ) from err
         except httpx.HTTPStatusError as err:
             raise AiServiceError(
                 f"El servidor AI respondió con error HTTP {err.response.status_code}: {err.response.text}"
@@ -144,6 +188,10 @@ class AiExpenseService:
         except Exception as err:
             raise AiServiceError(f"Error inesperado al consultar el modelo de IA: {str(err)}") from err
 
+    def _build_response(
+        self, data: Any, default_period: str, start_time: float
+    ) -> AiExpenseExtractResponse:
+        """Interpreta la respuesta del modelo y la valida contra el contrato."""
         if not isinstance(data, dict):
             raise AiUnprocessableExpenseError(
                 "El servidor de IA retornó una respuesta con formato no válido."
@@ -168,13 +216,14 @@ class AiExpenseService:
                 "El texto del documento no contiene información financiera suficiente para registrar un gasto adicional."
             )
 
-        # Garantizar período si no vino en la respuesta
-        if not parsed_dict.get("periodKey"):
-            parsed_dict["periodKey"] = default_period
+        try:
+            fields = normalize_receipt_fields(parsed_dict, default_period)
+        except ValueError as err:
+            raise AiUnprocessableExpenseError(str(err)) from err
 
         # Validar y normalizar a través de Pydantic
         try:
-            expense_payload = AdditionalExpensePayload(**parsed_dict)
+            expense_payload = AdditionalExpensePayload(**fields)
         except ValidationError as err:
             raise AiUnprocessableExpenseError(
                 f"Los datos extraídos no satisfacen el contrato de gasto adicional: {err.errors()}"
